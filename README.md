@@ -237,10 +237,17 @@ The follow-up session that made the USB capture reliable on hardware — the
 
 The third session reverse engineered Sony's Remote Camera Control 3.8 and
 turned the results into the final protocol fixes (single `0x9202`, save-event
-quiescence, the 4 KiB chunk cap), with the installer/MSI/CAB extraction and Ghidra
+quiescence, 64 KiB reads), with the installer/MSI/CAB extraction and Ghidra
 decompilation trail (772 entries):
 
 **[session/ilce-5000-rcc-protocol-session.zip](session/ilce-5000-rcc-protocol-session.zip)**
+
+The fourth session measured the `GetPartialObject` chunk boundary on hardware
+and replaced the shipped 64 KiB default — which aborts in the first 192 KiB no
+matter how long the camera is left to save — with the 4 KiB cap, then verified
+it from a clean checkout and a fresh agent session (215 entries):
+
+**[session/ilce-5000-chunk-cap-session.zip](session/ilce-5000-chunk-cap-session.zip)**
 
 All exported with the omp `export_session_archive` plugin. Camera serial
 number, USB serial, LAN MAC addresses, local usernames, home paths, host names,
