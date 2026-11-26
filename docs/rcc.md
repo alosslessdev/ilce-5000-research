@@ -80,7 +80,8 @@ On this body a data phase started while the JPEG is still being written can
 come back short, which stalls the bulk-IN endpoint. The app's event thread is
 what makes this work in practice: by the time the image is downloaded the save
 has finished. `tools/sony_usb.py` waits for the camera's `0xc203` events to go
-quiet and then uses 64 KiB reads, verified end to end (6 MB JPEG, ~0.6 s).
+quiet and then reads in 4 KiB chunks, verified end to end (6 MB JPEG,
+~5 s).
 
 ## Capture trigger
 

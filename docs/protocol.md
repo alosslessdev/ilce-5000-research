@@ -53,7 +53,7 @@ wait event 0xc201 → handle 0xffffc001
 SDIO_ControlDevice(0xd2c2, u16 1); SDIO_ControlDevice(0xd2c1, u16 1)
 GetObjectInfo(handle) → may answer OK with no data; poll until a size appears
 wait for 0xc203 events to stop (2 s silence) + 1.5 s   # save finished
-GetPartialObject(handle, offset, 65536) ... until size
+GetPartialObject(handle, offset, 4096) ... until size   # 4 KiB max
 ```
 
 Failure modes on this model:
@@ -63,12 +63,21 @@ Failure modes on this model:
   `054c:07c6` (mass storage/MTP) and only a replug restores PC Remote;
 * `GetObject` (0x1009) stalls for RAM handles, even when `0xd215` says
   `0x8001`;
-* requesting 512 KiB per partial object overflows the camera;
+* **chunk size is a hard limit of the download path, not a speed knob.**
+  Measured on this body: 4 KiB completes at every settle tried (0 s read delay
+  after quiescence is not tried; 1.5 s and 5 s both work); 8 KiB aborts at
+  offset 16384 and 64 KiB aborts somewhere in the first 192 KiB with `Errno 5`.
+  The abort is independent of the save wait — 64 KiB aborted at offset 65536
+  after 2 s of event silence plus a 5 s settle — and it is not recoverable
+  in-session: clearing the endpoint and
+  re-issuing the same offset turns `Errno 5` into a 5 s bulk-IN timeout.
+  `tools/sony_usb.py` therefore sends 4 KiB (`--chunk`), which costs ~5 s for
+  a 6 MB JPEG and never aborts;
 * `0xd215` reaches `0x8001` about 2 s before the object answers reads, so it is
   not a completion signal; it also has to be read through `0x9209`, which the
   capture path avoids. The usable gate is **event quiescence**: `0xc203`
   property-change events track the save, and reading after 2 s of silence is
-  reliable (64 KiB at ~10 MB/s). Reading during the save aborts the bulk-IN
+  reliable. Reading during the save aborts the bulk-IN
   data phase (`Errno 5`) and can drop the camera off the bus;
 * a second release in one session can miss `0xc201`; recover by reconnecting
   rather than falling back to the RAM handle, which still holds the previous

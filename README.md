@@ -12,7 +12,7 @@ camera reports `DeviceVersion "1.0"` and its JPEGs carry `ILCE-5000 v1.00`).
 | Capability | Verdict | Basis |
 |---|---|---|
 | **USB video** (UVC / webcam / PC-Remote liveview) | **No** | single PTP interface, no UVC descriptors, no video-class code in firmware |
-| **USB stills** (shutter release + download) | **Yes** | verified on hardware, 5456×3632 JPEG (~6 MB), ~7 s/shot incl. wait for the save; a stalled attempt retakes |
+| **USB stills** (shutter release + download) | **Yes** | verified on hardware, 5456×3632 JPEG (~6 MB), ~13 s/shot incl. the 3.5 s save wait and a 5 s 4 KiB download; a stalled attempt retakes |
 | **WiFi liveview + stills** | **Yes, preview quality** | Camera Remote API served by the Smart Remote Control app (Wi-Fi Direct) |
 | **WiFi remote control over an existing access point** | **No** | remote path is Wi-Fi Direct only; the radio cannot be station and group owner at once |
 | **Real video at all** | **HDMI + capture card** | non-clean by default; clean 1080p is reachable via a settings-memory write |
@@ -49,7 +49,7 @@ SDIO_Connect 1 → 2 → SDIO_GetExtDeviceInfo(0x012c, 1) → 3    (ext info exa
 SDIO_ControlDevice 0xd2c1 (half press) / 0xd2c2 (full press), 2 = press, 1 = release
 wait for event 0xc201 ObjectAdded  → handle 0xffffc001 (RAM buffer)
 wait for the 0xc203 save events to stop (2 s of silence) + 1.5 s margin
-GetPartialObject 0x101b in 64 KiB chunks
+GetPartialObject 0x101b in 4 KiB chunks (larger sizes abort)
 ```
 
 The same sequence is what Remote Camera Control 3.8 sends; see
@@ -59,7 +59,13 @@ Quirks that make or break it on this body:
 
 * `GetObject` (0x1009) is **stalled** for RAM handles even when `0xd215`
   reports `0x8001` — use `GetPartialObject`.
-* 512 KiB chunks overflow the camera; 64 KiB is stable.
+* **The download chunk is capped at 4 KiB.** 4 KiB completes; 8 KiB aborts
+  at offset 16384; 64 KiB aborts somewhere in the first 192 KiB (`Errno 5` on
+  the data phase). This is not a save-timing artifact: 64 KiB also failed
+  after the save events had been quiet for 2 s plus a 5 s settle, and the
+  abort is unrecoverable in-session (clearing the halt turns `Errno 5` into a
+  5 s timeout). `--chunk` defaults to 4096; that is what makes a fresh
+  checkout work on the first shot.
 * The handle is announced **before** the object is readable. `GetObjectInfo`
   answers `OK` with an empty data phase until the object is registered, and a
   `GetPartialObject` issued too early aborts the bulk-IN data phase
@@ -68,9 +74,9 @@ Quirks that make or break it on this body:
 * **The save end is visible as event silence.** `ObjectAdded` fires while the
   JPEG is still being written, and the camera keeps emitting `0xc203`
   property-change events until it is done. Reading in that window is what
-  aborts the transfer; once the events stop, 64 KiB reads run at ~10 MB/s
-  (6 MB in 0.6 s). The tool waits for 2 s of silence (`--quiet-time`) plus a
-  1.5 s margin (`--settle`).
+  aborts the transfer; once the events stop the object is complete and the
+  4 KiB download runs (~5 s for a 6 MB JPEG). The tool waits for 2 s of
+  silence (`--quiet-time`) plus a 1.5 s margin (`--settle`).
 * **`SDIO_GetExtDeviceInfo` (0x9202) must be sent once per connect.** The
   first handshake after a power cycle returns the vendor-code list (protocol
   `0x00c8` = 2.0); every later handshake returns an empty `OK`. Repeating the
@@ -158,7 +164,7 @@ Details, class/method table and a code sketch: [docs/android-api.md](docs/androi
 libgphoto2's Sony capture sequence is the same one reimplemented here — its
 `camera_sony_capture` also waits for `0xd215 >= 0x8000` and drains a stale
 `0x8001` RAM object first. What differs on this body is the transport: `0x1014`
-stalls (properties come from `0x9209`), `GetObject` stalls (64 KiB
+stalls (properties come from `0x9209`), `GetObject` stalls (4 KiB
 `GetPartialObject` chunks), and a USB reset costs the camera's PTP
 personality.
 
@@ -231,7 +237,7 @@ The follow-up session that made the USB capture reliable on hardware — the
 
 The third session reverse engineered Sony's Remote Camera Control 3.8 and
 turned the results into the final protocol fixes (single `0x9202`, save-event
-quiescence, 64 KiB reads), with the installer/MSI/CAB extraction and Ghidra
+quiescence, the 4 KiB chunk cap), with the installer/MSI/CAB extraction and Ghidra
 decompilation trail (772 entries):
 
 **[session/ilce-5000-rcc-protocol-session.zip](session/ilce-5000-rcc-protocol-session.zip)**

@@ -345,34 +345,25 @@ class PtpUsb:
             raise PtpError(0x2009, f"GetObjectInfo({handle:#x})")
         return parse_object_info(data)
 
-    def get_object(self, handle, size=None, chunk=64 * 1024, timeout=5000,
-                   retries=3):
+    def get_object(self, handle, size=None, chunk=4 * 1024, timeout=5000):
         """Download an object with GetPartialObject (the a5000 stalls GetObject
         for RAM handles).
 
-        A chunk can still abort with Errno 5 while the camera finishes the
-        file; the endpoint keeps the stall, so clear it and re-issue the same
-        offset with a growing delay instead of restarting the shot."""
+        4 KiB is the largest request this firmware serves reliably: 8 KiB and
+        up return the first chunk and then abort the data phase with Errno 5,
+        no matter how long the camera was left to finish saving (see
+        docs/protocol.md, "chunk size"). The abort is not recoverable inside
+        the session — clearing the halt and re-issuing the same offset only
+        turns Errno 5 into a 5 s timeout — so this raises and shoot() recovers
+        by reconnecting and re-releasing."""
         if size is None:
             size = self.object_info(handle)["size"]
         out = bytearray()
         while len(out) < size:
             want = min(chunk, size - len(out))
-            for attempt in range(retries + 1):
-                try:
-                    rcode, data = self.transact(
-                        OC_GET_PARTIAL_OBJECT, (handle, len(out), want),
-                        timeout=timeout)
-                except usb.core.USBError:
-                    if attempt >= retries:
-                        raise
-                    try:
-                        self.dev.clear_halt(0x81)
-                    except usb.core.USBError:
-                        pass
-                    time.sleep((0.3, 1.0, 3.0)[attempt])
-                    continue
-                break
+            rcode, data = self.transact(
+                OC_GET_PARTIAL_OBJECT, (handle, len(out), want),
+                timeout=timeout)
             if rcode not in (0x2001, 0x201D) or not data:
                 raise PtpError(rcode, "GetPartialObject")
             out += data
@@ -486,7 +477,8 @@ def wait_quiet(ptp, quiet=2.0, max_wait=15.0, verbose=False):
     that follow track that save. Reading the RAM object in that window makes
     the camera serve a short data phase, which stalls bulk-IN and leaves its
     file handle open (only a power cycle clears it). Once the event stream is
-    quiet the file is complete and 64 KiB reads run at full speed.
+    quiet the file is complete and the download can start; it still has to
+    use 4 KiB GetPartialObject requests (see get_object).
     """
     start = last = time.monotonic()
     while time.monotonic() - start < max_wait and time.monotonic() - last < quiet:
@@ -500,7 +492,7 @@ def wait_quiet(ptp, quiet=2.0, max_wait=15.0, verbose=False):
 
 def _shoot_once(ptp, out_path, args):
     """One release: half press (optional), full press, wait for the RAM object,
-    then download it in 64 KiB GetPartialObject chunks."""
+    then download it in 4 KiB GetPartialObject chunks."""
     t0 = time.monotonic()
     if args.focus:
         ptp.set_prop(DPC_SHUTTER_HALF_RELEASE, 2, control=True)
@@ -549,7 +541,7 @@ def _shoot_once(ptp, out_path, args):
     if not info or not info["size"]:
         raise NoObject("object published but never became readable")
 
-    data = ptp.get_object(handle, size=info["size"])
+    data = ptp.get_object(handle, size=info["size"], chunk=args.chunk)
     with open(out_path, "wb") as f:
         f.write(data)
     total = time.monotonic() - t0
@@ -615,6 +607,10 @@ def main(argv=None):
                          "then); 0 disables the wait")
     sp.add_argument("--settle", type=float, default=1.5,
                     help="extra seconds to wait after the save events stop")
+    sp.add_argument("--chunk", type=int, default=4096,
+                    help="GetPartialObject size in bytes; 4096 is the largest "
+                         "value this firmware serves without aborting the "
+                         "data phase")
     sp.add_argument("--verbose", action="store_true")
     sp.set_defaults(func=cmd_capture)
 
