@@ -16,6 +16,8 @@ camera reports `DeviceVersion "1.0"` and its JPEGs carry `ILCE-5000 v1.00`).
 | **WiFi liveview + stills** | **Yes, preview quality** | Camera Remote API served by the Smart Remote Control app (Wi-Fi Direct) |
 | **WiFi remote control over an existing access point** | **No** | remote path is Wi-Fi Direct only; the radio cannot be station and group owner at once |
 | **Real video at all** | **HDMI + capture card** | non-clean by default; clean 1080p is reachable via a settings-memory write |
+| **Remote power on** | **No** | nothing listens when the body is off: no bus device, no radio, no wake source |
+| **Remote power off** | **PTP: no. MTP: likely** | PTP has no power op and rejects `0x9280`; the MTP ext-cmd channel carries `ExtBackupCommunicator_ForcePowerOff`, unverified here — [docs/power.md](docs/power.md) |
 
 USB stills are the usable path on this body. `tools/sony_usb.py` does it with
 `pyusb` only — no Sony software, no libgphoto2.
@@ -151,6 +153,10 @@ so the port stays stills-only.
 
 Details, class/method table and a code sketch: [docs/android-api.md](docs/android-api.md).
 
+Power control has its own page: [docs/power.md](docs/power.md) — why there is no
+remote "on", why PC Remote PTP cannot switch the body off, and the one MTP
+extended command that might (unverified on this body).
+
 ## Existing software, tested
 
 | Project | Result on ILCE-5000 |
@@ -244,8 +250,9 @@ decompilation trail (772 entries):
 
 The fourth session measured the `GetPartialObject` chunk boundary on hardware
 and replaced the shipped 64 KiB default — which aborts in the first 192 KiB no
-matter how long the camera is left to save — with the 4 KiB cap, then verified
-it from a clean checkout and a fresh agent session (215 entries):
+matter how long the camera is left to save — with the 4 KiB cap, verified it
+from a clean checkout and a fresh agent session, then worked out the power
+question that became [docs/power.md](docs/power.md) (307 entries):
 
 **[session/ilce-5000-chunk-cap-session.zip](session/ilce-5000-chunk-cap-session.zip)**
 
